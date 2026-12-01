@@ -163,7 +163,7 @@ def short_email(push: dict) -> dict:
     """The same message as the push, as a short email, for a customer without push (and without SMS)."""
     w = next(x for x in JOURNEY["outgoing"] if x["id"] == "welcome")["email"]
     return {"subject": push["title"], "preheader": "", "headline": push["title"], "intro": push["body"],
-            "steps": [], "cta": "לפתיחת האפליקציה בטלפון", "help": w["help"], "footer": w["footer"]}
+            "steps": [], "cta": "לפתיחת האפליקציה בנייד", "help": w["help"], "footer": w["footer"]}
 
 
 # ---------------------------------------------------------------- the journey
