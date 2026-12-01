@@ -20,7 +20,6 @@ SRC = (Path(__file__).parent / "engine.py").read_text(encoding="utf-8")
 CODE_BUGS = {
     "exit events ignored": ('if c.exit_event and d == c.exit_day:', 'if False:'),
     "rest day ignored": ('if rest and not is_event:', 'if False:'),
-    "skip-if-seen removed": ('if c.app_active and seen and', 'if False and seen and'),
     "no tracked link": ('content["link"] = build_link(s["link"], channel, s["id"])', 'pass'),
     "push-off not respected": ('state["push"] = False\n', 'pass\n'),
     "pop-ups for quiet customers": ('if d > 0 and not c.app_active:', 'if False:'),

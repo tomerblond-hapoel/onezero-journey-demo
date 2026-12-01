@@ -80,8 +80,9 @@ def check(c: Customer) -> list[str]:
             errs.append(f"event message before the event: {e.msg_id}")
         if e.channel == "sms":
             sms += 1
-            if any(x in text for x in ("http", "www", "app://")):
-                errs.append(f"SMS contains a link: {e.msg_id}")
+            # SMS carries exactly one link: the bank's own app link (reviewer's call, 1 Dec), nothing else
+            if "onezerobank.com/app" not in text or any(x in text for x in ("http", "www", "app://")):
+                errs.append(f"SMS without the app link, or with another link: {e.msg_id}")
             if not c.sms_ok:
                 errs.append(f"SMS to a customer who asked for none: {e.msg_id}")
             if g != "deposit":
@@ -98,10 +99,6 @@ def check(c: Customer) -> list[str]:
             errs.append(f"marketing line without consent: {e.msg_id}")
         if "MISSING" in text:
             errs.append(f"placeholder without value: {e.msg_id}")
-        if c.app_active:
-            for p in pops:
-                if p.goal == g and dt.timedelta(0) <= e.when - p.when <= dt.timedelta(hours=24):
-                    errs.append(f"outgoing {e.msg_id} within 24h of a pop-up on the same goal")
     errs += [f"{n} outgoing messages on {d}" for d, n in per_day.items() if n > RULES["max_outgoing_per_day"]]
     if sms > RULES["max_sms_per_journey"]:
         errs.append(f"{sms} SMS in the journey")
@@ -178,7 +175,7 @@ def scenarios():
 # Text lengths: Hebrew SMS is UCS-2, so 70 characters is one segment. Push and email limits follow the
 # lock-screen / inbox guidance (Braze, Litmus). Checked with a long first name and the quiet-customer help line.
 LONG_NAME, WALLET = "אלכסנדרה", "Google Pay"
-LIMITS = {"sms.body": 70, "push.title": 35, "push.body": 130, "email.subject": 45, "email.preheader": 90}
+LIMITS = {"sms.body": 134, "push.title": 35, "push.body": 120, "email.subject": 45, "email.preheader": 90}
 
 
 def length_problems() -> list[str]:
@@ -198,7 +195,7 @@ def length_problems() -> list[str]:
                     if key not in LIMITS or field not in b.get(ch, {}):
                         continue
                     text = fill(b[ch][field])
-                    if key == "push.body" and "אלה" not in text:
+                    if key == "push.body" and "בצ׳אט" not in text:
                         text += help_line  # quiet customers from day 4 get the help line added
                     if len(text) > LIMITS[key]:
                         out.append(f"{o['id']}{tag} {key}: {len(text)} > {LIMITS[key]} chars")

@@ -138,7 +138,8 @@ def fill(text: str, c: Customer, marketing_ok: bool = True) -> str:
         return fallback if fallback is not None else "{{MISSING:" + name + "}}"
 
     out = PLACEHOLDER.sub(lambda m: value(m.group(1), m.group(2)), text)
-    out = out.replace("ל-הארנק", "לארנק").replace("ל-ארנק", "לארנק")  # Hebrew prefix on the no-wallet fallback
+    out = out.replace("ל-הארנק", "לארנק").replace("ל-ארנק", "לארנק").replace("ב-הארנק", "בארנק")  # Hebrew prefix on the no-wallet fallback
+    out = out.replace("היי ,", "היי,")  # no first name: "היי," on its own
     return re.sub(r"\s{2,}", " ", out).strip()
 
 
@@ -224,7 +225,6 @@ def run(c: Customer) -> list[Event]:
     state = {"card": False, "deposit": c.deposit_at_open, "push": c.push_at_start, "wallet_started": False}
     sent: set[str] = set()
     shown: set[str] = set()
-    popup_seen: dict[str, dt.datetime] = {}   # goal -> last time a pop-up about it was shown
     sms_used = 0
     E = events.append
     E(Event(0, c.join, "info", note="החשבון נפתח. נכנסים למסע" + (" (קבוצת ביקורת)" if c.group == "control" else "")))
@@ -279,8 +279,6 @@ def run(c: Customer) -> list[Event]:
             content = render(p, c)
             content["link"] = build_link(p["link"], "popup", p["id"])
             E(Event(d, open_at, "popup", "popup", p["id"], p["goal"], content))
-            if p["goal"]:
-                popup_seen[p["goal"]] = open_at
             if p["id"] == "popup_push_permission" and c.allows_push_on_popup:
                 state["push"] = True
                 E(Event(d, open_at, "reaction", note="הלקוח אישר התראות: מעכשיו פוש"))
@@ -335,11 +333,8 @@ def run(c: Customer) -> list[Event]:
                           [x for x in timed if x[1] >= known_at]]
             for phase in phases:
                 for s, slot in phase:
-                    seen = popup_seen.get(s["goal"])
-                    if c.app_active and seen and dt.timedelta(0) <= slot - seen <= dt.timedelta(hours=24):
-                        E(Event(d, slot, "skip", msg_id=s["id"], goal=s["goal"],
-                                note="דילוג: הלקוח ראה פופאפ על אותה מטרה ב-24 השעות האחרונות"))
-                        continue
+                    # A pop-up on the same goal earlier that day does not block the push: the push reaches
+                    # the customer outside the app, the pop-up only inside it (reviewer's call, 1 Dec).
                     return send(s, slot)
 
         def send(s: dict, slot: dt.datetime):
@@ -363,7 +358,7 @@ def run(c: Customer) -> list[Event]:
             eng = JOURNEY["engagement"]
             if not c.app_active and d >= eng["quiet_help_from_day"] and channel != "sms":
                 key = "body" if channel == "push" else "help"
-                if "אלה" not in content.get("body", ""):
+                if "בצ׳אט" not in content.get("body", ""):
                     content[key] = (content.get(key, "") + " " + eng["quiet_help_line"]).strip() if key == "body" \
                         else eng["quiet_help_line"]
             if channel != "sms":
