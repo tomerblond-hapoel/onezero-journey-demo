@@ -138,6 +138,7 @@ def fill(text: str, c: Customer, marketing_ok: bool = True) -> str:
         return fallback if fallback is not None else "{{MISSING:" + name + "}}"
 
     out = PLACEHOLDER.sub(lambda m: value(m.group(1), m.group(2)), text)
+    out = out.replace("ל-הארנק", "לארנק").replace("ל-ארנק", "לארנק")  # Hebrew prefix on the no-wallet fallback
     return re.sub(r"\s{2,}", " ", out).strip()
 
 
@@ -256,7 +257,7 @@ def run(c: Customer) -> list[Event]:
                     note="התחיל הפקדה שעוד לא הגיעה (ניוד או העברה בדרך): בקשות ההפקדה נעצרות"))
         if d == c.card_delivered_day:
             E(Event(d, dt.datetime.combine(date, DELIVERY_TIME), "info",
-                    note="הכרטיס הפיזי נמסר (אירוע מחברת המשלוחים)"))
+                    note="הכרטיס הפיזי נמסר (הדואר מדווח על המסירה)"))
 
         def popups():
             # In-app pop-up: at most one a day, only when the customer opens the app, paused in quiet hours.
@@ -293,6 +294,8 @@ def run(c: Customer) -> list[Event]:
                 a, b = window(s, c)
                 if s["id"] in sent or not (a <= d <= b) or not condition_ok(s["condition"], state):
                     continue
+                if c.group == "control" and s["id"] != "welcome":
+                    continue  # the control group gets only the welcome email (what every new account gets anyway)
                 is_event = s["trigger"].startswith("event")
                 if rest and not is_event:
                     continue  # rest day: only real events
@@ -367,6 +370,8 @@ def run(c: Customer) -> list[Event]:
                 content["link"] = build_link(s["link"], channel, s["id"])
             E(Event(d, slot, "outgoing", channel, s["id"], s["goal"], content))
 
+        if c.group == "control":
+            outgoing()  # welcome email only (filtered inside); no pop-ups, banner steps or later messages
         if c.group == "treatment":
             # Day 0: the pop-up comes first (part of the opening session). Later days: the message goes
             # out during the day and the pop-up waits for the evening app visit.

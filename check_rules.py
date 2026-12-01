@@ -125,8 +125,8 @@ def check(c: Customer) -> list[str]:
         cut = max(c.join, day_start(c.exit_day))
         if any(e.when >= cut for e in out + pops):
             errs.append(f"message after the exit event ({c.exit_event})")
-    if c.group == "control" and (out or pops):
-        errs.append("control group received journey messages")
+    if c.group == "control" and (pops or any(e.msg_id != "welcome" for e in out)):
+        errs.append("control group received journey messages beyond the welcome email")
     if c.group == "treatment" and not c.exit_event and not any(e.msg_id == "welcome" for e in out):
         # Allowed only if the customer finished both goals before the first legal slot.
         if exit_at.date() > c.join.date() + dt.timedelta(days=3):
