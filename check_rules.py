@@ -80,9 +80,12 @@ def check(c: Customer) -> list[str]:
             errs.append(f"event message before the event: {e.msg_id}")
         if e.channel == "sms":
             sms += 1
-            # SMS carries exactly one link: the bank's own app link (reviewer's call, 1 Dec), nothing else
-            if "onezerobank.com/app" not in text or any(x in text for x in ("http", "www", "app://")):
-                errs.append(f"SMS without the app link, or with another link: {e.msg_id}")
+            # SMS = a call to action with exactly one deep link, on the bank's own domain, to the message's screen
+            # (Tomer, 2 Dec): it opens the app on that screen and never asks for a code or details
+            body = e.content.get("body", "")
+            links = re.findall(r"[\w.-]+\.[a-z]{2,}/[^\s'\"]*", body)
+            if links != ["onezerobank.com/app/account"] or any(x in text for x in ("http", "www", "app://")):
+                errs.append(f"SMS without its one deep link to the account screen, or with another link: {e.msg_id}")
             if not c.sms_ok:
                 errs.append(f"SMS to a customer who asked for none: {e.msg_id}")
             if g != "deposit":
