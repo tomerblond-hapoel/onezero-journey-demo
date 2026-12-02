@@ -78,6 +78,8 @@ def check(c: Customer) -> list[str]:
         if (g == "card" and done_card(e.day)) or (g == "deposit" and done_dep(e.day)):
             errs.append(f"asked for a goal already done: {e.msg_id} on day {e.day}")
         shabbat_break = any((c.join.date() + dt.timedelta(days=k)).weekday() == 5 for k in range(0, 5))
+        # Opened at night: day 0 passes without any message, which is the customer's quiet day
+        shabbat_break = shabbat_break or c.join.time() > W_TO
         if e.day in RULES["rest_days"] and not shabbat_break and e.msg_id not in EVENT_MSGS:
             errs.append(f"scheduled message on the rest day: {e.msg_id}")
         if e.day == 7 and g != "card":

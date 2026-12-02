@@ -180,9 +180,15 @@ def window(step: dict, c: Customer) -> tuple[int, int]:
     return tuple(step["window"])
 
 
+def opens_at_night(c: Customer) -> bool:
+    """Opened after the day's send window (from 20:00): nothing goes out on day 0, the welcome waits for 09:00."""
+    return c.join.time() > t(RULES["send_window"]["to"])
+
+
 def is_rest_day(c: Customer, d: int) -> bool:
-    """Day 3 is a quiet day, unless Shabbat already gave the customer a break in days 0-4."""
-    if d not in RULES["rest_days"]:
+    """Day 3 is a quiet day, unless Shabbat already gave the customer a break in days 0-4, or the customer opened
+    at night, so day 0 already passed without a message (V12.1: no welcome email at night)."""
+    if d not in RULES["rest_days"] or opens_at_night(c):
         return False
     return not any((c.join.date() + dt.timedelta(days=k)).weekday() == 5 for k in range(0, 5))
 
@@ -355,6 +361,8 @@ def run(c: Customer) -> list[Event]:
                     sms_used += 1
                 else:
                     channel, payload = "email", short_email(src["push"])
+                    if "email_subject" in s:  # the email version may need its own subject line
+                        payload = {**payload, "subject": s["email_subject"], "headline": s["email_subject"]}
                 if channel != "sms" and src.get("push") is s.get("variants", {}).get("paid", {}).get("push"):
                     state["paid_sent"] = True  # the 'paid first' wording goes out once
             sent.add(s["id"])
