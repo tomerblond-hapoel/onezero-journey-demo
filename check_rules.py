@@ -6,7 +6,7 @@ Part 1 covers every join weekday and time, push yes/no, phones and plans, both A
 variants, every day the customer might deposit or pay (or never), every day the plastic
 card might arrive, marketing consent, SMS opt-out, active vs quiet customers, treatment
 and control. Part 2 adds the scenarios: exit events on every day, push turned off on
-every day, a started add-to-wallet, a deposit made at account opening. Part 3: a holiday.
+every day, a deposit made at account opening. Part 3: a holiday.
 Exits with code 1 if any rule breaks, so it can block a launch.
 """
 from __future__ import annotations
@@ -42,6 +42,12 @@ MARKETING_VALUES = [v for ph in JOURNEY["placeholders"].values() if ph.get("mark
                     for k, v in ph.items() if k not in ("marketing", "he", "fallback") and isinstance(v, str) and v]
 
 
+EMOJI = re.compile(r"[\U0001F300-\U0001FAFF\u2600-\u27BF]")
+SMS_SIGNATURE = "\n\nבברכה,\nבנק ONE ZERO"
+PAID_FIRST = {o["id"]: o["variants"]["paid"]["push"]["title"] for o in JOURNEY["outgoing"]
+              if "paid" in o.get("variants", {})}
+
+
 def check(c: Customer) -> list[str]:
     ev = run(c)
     errs = []
@@ -55,6 +61,7 @@ def check(c: Customer) -> list[str]:
 
     per_day = {}
     sms = 0
+    paid_seen = False
     for e in out:
         per_day[e.when.date()] = per_day.get(e.when.date(), 0) + 1
         g = GOAL_OF[e.msg_id]
@@ -78,8 +85,21 @@ def check(c: Customer) -> list[str]:
         delivered_at = dt.datetime.combine(c.join.date() + dt.timedelta(days=c.card_delivered_day), dt.time(12, 0))
         if e.msg_id in EVENT_MSGS and e.when < delivered_at:
             errs.append(f"event message before the event: {e.msg_id}")
+        if e.channel == "push":
+            # House style (ONE ZERO's own pushes): one line ending with the arrow, no full stop, no name, no emoji
+            body, title = e.content.get("body", ""), e.content.get("title", "")
+            if not body.endswith("←") or body.rstrip("← ").endswith(".") or "היי" in body or EMOJI.search(title + body):
+                errs.append(f"push not in house style: {e.msg_id}")
+        if e.msg_id in PAID_FIRST and e.channel != "sms":
+            # Paid with the card before depositing: the FIRST deposit ask after it celebrates the payment, once
+            is_paid = PAID_FIRST[e.msg_id] in (e.content.get("title"), e.content.get("subject"))
+            if is_paid != (done_card(e.day) and not paid_seen):
+                errs.append(f"deposit ask without the right 'paid first' wording: {e.msg_id} on day {e.day}")
+            paid_seen |= is_paid
         if e.channel == "sms":
             sms += 1
+            if not e.content.get("body", "").endswith(SMS_SIGNATURE):
+                errs.append(f"SMS without the bank's signature: {e.msg_id}")
             # SMS = a call to action with exactly one deep link, on the bank's own domain, to the message's screen
             # (Tomer, 2 Dec): it opens the app on that screen and never asks for a code or details
             body = e.content.get("body", "")
@@ -164,7 +184,6 @@ def scenarios():
                              (None, 2, 6), (None, 1, 5), (3, 5), (True, False))
     extras = ([{"exit_event": x, "exit_day": d} for x in ("opt_out", "complaint", "fraud", "restricted") for d in range(8)]
               + [{"push_off_day": d} for d in range(8)]
-              + [{"wallet_started_day": d} for d in range(7)]
               + [{"deposit_started_day": d} for d in range(7)]
               + [{"deposit_at_open": True}])
     for (wd, jt, push, variant, dep, card, deliv, active), ex in itertools.product(base, extras):
@@ -178,7 +197,8 @@ def scenarios():
 # Text lengths: Hebrew SMS is UCS-2, so 70 characters is one segment. Push and email limits follow the
 # lock-screen / inbox guidance (Braze, Litmus). Checked with a long first name and the quiet-customer help line.
 LONG_NAME, WALLET = "אלכסנדרה", "Google Pay"
-LIMITS = {"sms.body": 134, "push.title": 35, "push.body": 120, "email.subject": 45, "email.preheader": 90}
+# Push in ONE ZERO's own style: a short hook title and ONE line of action. SMS: up to 3 Hebrew segments (67 each).
+LIMITS = {"sms.body": 201, "push.title": 40, "push.body": 70, "email.subject": 45, "email.preheader": 90}
 
 
 def length_problems() -> list[str]:
@@ -187,7 +207,6 @@ def length_problems() -> list[str]:
         t = re.sub(r"\{\{first_name\|[^}]*\}\}", LONG_NAME, t)
         t = re.sub(r"\{\{wallet\|[^}]*\}\}", WALLET, t)
         return re.sub(r"\{\{[a-z_]+\|([^}]*)\}\}", r"\1", t)
-    help_line = " " + JOURNEY["engagement"]["quiet_help_line"]
     out = []
     for o in JOURNEY["outgoing"]:
         blocks = [("", o)] + [(f" ({k})", v) for k, v in o.get("variants", {}).items()]
@@ -198,8 +217,6 @@ def length_problems() -> list[str]:
                     if key not in LIMITS or field not in b.get(ch, {}):
                         continue
                     text = fill(b[ch][field])
-                    if key == "push.body" and "בצ׳אט" not in text:
-                        text += help_line  # quiet customers from day 4 get the help line added
                     if len(text) > LIMITS[key]:
                         out.append(f"{o['id']}{tag} {key}: {len(text)} > {LIMITS[key]} chars")
     return out

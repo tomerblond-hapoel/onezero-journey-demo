@@ -23,6 +23,8 @@ CODE_BUGS = {
     "no tracked link": ('content["link"] = build_link(s["link"], channel, s["id"])', 'pass'),
     "push-off not respected": ('state["push"] = False\n', 'pass\n'),
     "pop-ups for quiet customers": ('if d > 0 and not c.app_active:', 'if False:'),
+    "'paid first' deposit wording never chosen": ('if state["card"] and not state.get("paid_sent") and "paid" in v:', 'if False:'),
+    "'paid first' wording sent twice": ('state["paid_sent"] = True  #', 'pass  #'),
 }
 
 # Bugs that need two changes to be real (each guard alone already blocks the risk).
@@ -37,7 +39,7 @@ COMBO_BUGS = {
 
 def data_bug_fx_in_push(J):
     s = next(s for s in J["outgoing"] if s["id"] == "card_reminder")
-    s["push"]["body"] += " {{fx_line|}}"
+    s["push"]["body"] = s["push"]["body"].replace("\u00a0←", " {{fx_line|}}\u00a0←")
 
 
 
@@ -53,10 +55,22 @@ def data_bug_day7_deposit(J):
 
 def data_bug_account_number(J):
     s = next(s for s in J["outgoing"] if s["id"] == "first_transfer")
-    s["push"]["body"] += " מספר החשבון: 18-001-482915"
+    s["push"]["body"] = s["push"]["body"].replace("\u00a0←", " מספר החשבון: 18-001-482915\u00a0←")
+
+
+def data_bug_push_full_stop(J):
+    s = next(s for s in J["outgoing"] if s["id"] == "card_wallet")
+    s["push"]["body"] = s["push"]["body"].removesuffix("\u00a0←") + "."
+
+
+def data_bug_sms_no_signature(J):
+    s = next(s for s in J["outgoing"] if s["id"] == "deposit_reminder")
+    s["sms"]["body"] = s["sms"]["body"].split("\n\n")[0]
 
 
 DATA_BUGS = {
+    "push ending with a full stop (old style)": data_bug_push_full_stop,
+    "SMS without the bank's signature": data_bug_sms_no_signature,
     "SMS for the card": data_bug_sms_for_card,
     "deposit ask on day 7": data_bug_day7_deposit,
     "account number in a push": data_bug_account_number,

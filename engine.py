@@ -21,7 +21,6 @@ JOURNEY = json.loads((Path(__file__).parent / "journey.json").read_text(encoding
 RULES = JOURNEY["rules"]
 PLACEHOLDER = re.compile(r"{{\s*([a-z_]+)\s*(?:\|([^}]*))?}}")
 APP_OPEN_TIME = dt.time(19, 0)       # assumption: an active customer opens the app once a day in the evening
-WALLET_TRY_TIME = dt.time(19, 30)    # a started-but-unfinished add-to-wallet happens during that visit
 ACTION_TIME = dt.time(20, 30)        # assumption: the customer acts in the evening, after that day's message
 EXIT_CHECK_TIME = dt.time(8, 30)     # exit events are checked before the day's first send
 DELIVERY_TIME = dt.time(12, 0)       # the courier's "delivered" event
@@ -53,7 +52,6 @@ class Customer:
     # --- scenario layer
     app_active: bool = True                # True: opens the app every evening. False: never again after day 0
     deposit_at_open: bool = False          # already deposited during the account opening
-    wallet_started_day: int | None = None  # started adding the card to the wallet, didn't finish
     deposit_started_day: int | None = None # started a deposit that hasn't landed (ניוד, salary letter, transfer on its way)
     push_off_day: int | None = None        # turned notifications off in the middle of the journey
     exit_event: str | None = None          # opt_out | complaint | fraud | restricted
@@ -140,7 +138,8 @@ def fill(text: str, c: Customer, marketing_ok: bool = True) -> str:
     out = PLACEHOLDER.sub(lambda m: value(m.group(1), m.group(2)), text)
     out = out.replace("ל-הארנק", "לארנק").replace("ל-ארנק", "לארנק").replace("ב-הארנק", "בארנק")  # Hebrew prefix on the no-wallet fallback
     out = out.replace("היי ,", "היי,")  # no first name: "היי," on its own
-    return re.sub(r"\s{2,}", " ", out).strip()
+    out = re.sub(r"[ \t]{2,}", " ", out)  # collapse spaces, but keep line breaks (the SMS signature)
+    return re.sub(r"[ \t]*\n[ \t]*", "\n", out).strip()
 
 
 def render(obj, c: Customer, marketing_ok: bool = True):
@@ -162,9 +161,12 @@ def build_link(lk: dict, channel: str, msg_id: str) -> dict:
 
 
 def short_email(push: dict) -> dict:
-    """The same message as the push, as a short email, for a customer without push (and without SMS)."""
+    """The same message as the push, as a short email, for a customer without push (and without SMS).
+    An email opens with the name and the button carries the action, so the push's closing arrow goes."""
     w = next(x for x in JOURNEY["outgoing"] if x["id"] == "welcome")["email"]
-    return {"subject": push["title"], "preheader": "", "headline": push["title"], "intro": push["body"],
+    body = "היי {{first_name|}}, " + push["body"].removesuffix("←").rstrip()
+    body += "" if body.endswith((".", "?")) else "."
+    return {"subject": push["title"], "preheader": "", "headline": push["title"], "intro": body,
             "steps": [], "cta": "לפתיחת האפליקציה בנייד", "help": w["help"], "footer": w["footer"]}
 
 
@@ -203,10 +205,11 @@ def missing_key(s: dict) -> str:
 
 
 def pick_text(step: dict, state: dict, date: dt.date) -> dict:
-    """The default text, or a variant: 'finish' (wallet started) beats 'friday' (shopping for Shabbat)."""
+    """The default text, or a variant: 'paid' (paid with the card before depositing; used once, on the first
+    deposit ask after the payment) beats 'friday' (shopping for Shabbat)."""
     v = step.get("variants", {})
-    if state["wallet_started"] and "finish" in v:
-        return {**step, **v["finish"]}
+    if state["card"] and not state.get("paid_sent") and "paid" in v:
+        return {**step, **v["paid"]}
     if date.weekday() == 4 and "friday" in v:
         return {**step, **v["friday"]}
     return step
@@ -222,7 +225,7 @@ def welcome_email(step: dict, state: dict) -> dict:
 
 def run(c: Customer) -> list[Event]:
     events: list[Event] = []
-    state = {"card": False, "deposit": c.deposit_at_open, "push": c.push_at_start, "wallet_started": False}
+    state = {"card": False, "deposit": c.deposit_at_open, "push": c.push_at_start}
     sent: set[str] = set()
     shown: set[str] = set()
     sms_used = 0
@@ -352,15 +355,15 @@ def run(c: Customer) -> list[Event]:
                     sms_used += 1
                 else:
                     channel, payload = "email", short_email(src["push"])
+                if channel != "sms" and src.get("push") is s.get("variants", {}).get("paid", {}).get("push"):
+                    state["paid_sent"] = True  # the 'paid first' wording goes out once
             sent.add(s["id"])
             # Outgoing channels carry marketing lines only with consent (spam law); in-app surfaces always may.
             content = render(payload, c, marketing_ok=c.marketing_consent)
             eng = JOURNEY["engagement"]
-            if not c.app_active and d >= eng["quiet_help_from_day"] and channel != "sms":
-                key = "body" if channel == "push" else "help"
-                if "בצ׳אט" not in content.get("body", ""):
-                    content[key] = (content.get(key, "") + " " + eng["quiet_help_line"]).strip() if key == "body" \
-                        else eng["quiet_help_line"]
+            # A quiet customer gets the chat help line in emails; a push stays one line with one action.
+            if not c.app_active and d >= eng["quiet_help_from_day"] and channel == "email":
+                content["help"] = eng["quiet_help_line"]
             if channel != "sms":
                 content["link"] = build_link(s["link"], channel, s["id"])
             E(Event(d, slot, "outgoing", channel, s["id"], s["goal"], content))
@@ -374,11 +377,6 @@ def run(c: Customer) -> list[Event]:
                 popups(); outgoing()
             else:
                 outgoing(); popups()
-
-        if c.wallet_started_day == d and not state["card"]:
-            state["wallet_started"] = True
-            E(Event(d, dt.datetime.combine(date, WALLET_TRY_TIME), "reaction", goal="card",
-                    note="התחיל לחבר את הכרטיס לארנק ולא סיים: הודעת הכרטיס הבאה תהיה 'עוד לחיצה, והכרטיס בארנק'"))
 
         # The customer's own actions happen in the evening, after that day's message.
         act_at = max(dt.datetime.combine(date, ACTION_TIME), c.join + dt.timedelta(minutes=5))
